@@ -121,3 +121,56 @@ async def test_light_does_not_check_connection(hass, backend, setup_entry):
     backend.fail, backend.fail_on = 500, {"isHardwareConnected"}
     await setup_entry("light")
     assert hass.states.get("light.fountain").state == "on"
+
+
+async def test_zero_speed_turns_pump_off(hass, backend, setup_entry):
+    await setup_entry()
+    await _call(hass, "set_percentage", percentage=0)
+    assert backend.writes == [{"V1": "0"}]
+    assert hass.states.get(FAN).state == "off"
+
+
+async def test_speed_while_off_turns_pump_on(hass, backend, setup_entry):
+    backend.pins["v1"] = 0
+    await setup_entry()
+    await _call(hass, "set_percentage", percentage=70)
+    assert backend.writes == [{"V1": "1", "V2": "7"}]
+    assert hass.states.get(FAN).state == "on"
+    assert hass.states.get(FAN).attributes["percentage"] == 70
+
+
+@pytest.mark.parametrize("problem", [400, 500, "loop", "slow", "odd text"])
+async def test_unknown_connection_is_unavailable(
+    hass, backend, setup_entry, short_timeout, problem
+):
+    entry = await setup_entry()
+    if problem == "odd text":
+        backend.status_text = "maybe"
+    else:
+        backend.fail, backend.fail_on = problem, {"isHardwareConnected"}
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "unavailable"
+
+    backend.fail = backend.status_text = None
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "on"
+
+
+async def test_unload_cancels_pending_recheck(hass, backend, setup_entry):
+    entry = await setup_entry()
+    await _call(hass, "turn_off")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    backend.requests.clear()
+    await asyncio.sleep(0.8)
+    await hass.async_block_till_done()
+    assert backend.requests == []
+
+
+async def test_remove_just_after_command(hass, backend, setup_entry):
+    entry = await setup_entry()
+    await _call(hass, "turn_off")
+    await hass.config_entries.async_remove(entry.entry_id)
+    backend.requests.clear()
+    await asyncio.sleep(0.8)
+    assert backend.requests == []
+    assert hass.states.get(FAN) is None

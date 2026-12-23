@@ -28,16 +28,21 @@ class FakeBackend:
         self.fail_on = {"getAll", "isHardwareConnected", "update"}
         self.valid_tokens = {TOKEN}
         self.writes: list[dict[str, str]] = []
+        self.status_text: str | None = None  # overrides the connection reply
+        self.apply_writes = True
+        self.requests: list[str] = []
+        self.hold_reply: asyncio.Event | None = None  # delays getAll replies
         self.url = ""
 
     async def handle(self, request: web.Request) -> web.Response:
         endpoint = request.path.rsplit("/", 1)[1]
+        self.requests.append(endpoint)
         if request.query.get("token") not in self.valid_tokens:
             return web.Response(status=401)
         if endpoint == "update":
             write = {k: v for k, v in request.query.items() if k != "token"}
             self.writes.append(write)
-            if self.fail in (None, "slow"):
+            if self.apply_writes and self.fail in (None, "slow"):
                 self.pins.update({k.lower(): v for k, v in write.items()})
         if endpoint in self.fail_on:
             if self.fail == "slow":
@@ -53,9 +58,12 @@ class FakeBackend:
             elif self.fail is not None:
                 return web.Response(status=self.fail)
         if endpoint == "getAll":
-            return web.json_response(self.pins)
+            pins = dict(self.pins)
+            if self.hold_reply is not None:
+                await self.hold_reply.wait()
+            return web.json_response(pins)
         if endpoint == "isHardwareConnected":
-            return web.Response(text=str(self.online).lower())
+            return web.Response(text=self.status_text or str(self.online).lower())
         return web.Response()
 
 

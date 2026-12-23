@@ -126,3 +126,17 @@ async def test_migration_replaces_token_unique_id(hass, setup_entry):
     assert (entry.version, entry.minor_version) == (1, 2)
     assert entry.data["token"] == TOKEN
     assert hass.states.get(FAN).state == "on"
+
+
+async def test_setup_allows_offline_pump(hass, backend, allow_http):
+    backend.online = False
+    result = await _submit(hass, backend.url)
+    assert result["type"] == "create_entry"
+    assert hass.states.get(FAN).state == "unavailable"
+
+
+@pytest.mark.parametrize("pins", [{}, {"v11": 68, "v30": -44}, {"v1": 1, "v2": 5}])
+async def test_setup_rejects_unsupported_device(hass, backend, allow_http, pins):
+    backend.pins = pins
+    result = await _submit(hass, backend.url)
+    assert result["errors"] == {"base": "unsupported_device"}
