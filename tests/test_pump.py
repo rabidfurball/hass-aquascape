@@ -378,3 +378,26 @@ async def test_newest_command_wins(hass, backend, setup_entry, monkeypatch):
     await older
     assert backend.pins["v2"] == "8"
     assert hass.states.get(FAN).attributes["percentage"] == 80
+
+
+async def test_slow_poll_from_during_the_hold_is_not_trusted(
+    hass, backend, setup_entry, monkeypatch
+):
+    monkeypatch.setattr(coordinator_module, "COMMAND_HOLD_SECONDS", 0.3)
+    entry = await setup_entry()
+    backend.apply_writes = False
+    await _call(hass, "turn_off")
+    backend.hold_reply = asyncio.Event()
+    backend.requests.clear()
+    poll = hass.async_create_task(_poll(hass, entry))
+    while "getAll" not in backend.requests:
+        await asyncio.sleep(0.01)
+
+    backend.pins["v1"] = 0  # applied after that poll read the old value
+    await asyncio.sleep(0.4)
+    backend.hold_reply.set()
+    await poll
+    assert hass.states.get(FAN).state == "off"
+    await asyncio.sleep(0.5)
+    await hass.async_block_till_done()
+    assert hass.states.get(FAN).state == "off"

@@ -144,13 +144,14 @@ class AquascapeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> dict[str, Any]:
         """Keep recent commands when a poll still reports the old values.
 
-        A poll that started before the command is outdated however long it took.
+        What counts is when the poll started: one that began before the command, or
+        during the hold, may be outdated however long its reply took.
         """
         now = self.hass.loop.time()
         self._commanded = {
             key: (value, sent)
             for key, (value, sent) in self._commanded.items()
-            if sent > poll_started or sent + COMMAND_HOLD_SECONDS > now
+            if sent + COMMAND_HOLD_SECONDS > poll_started
         }
         stale = {k: v for k, v in self._commanded.items() if data[k] != v[0]}
         if stale:
