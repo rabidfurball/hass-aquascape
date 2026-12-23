@@ -123,7 +123,7 @@ async def test_command_error_does_not_leak_token(hass, backend, setup_entry):
     with pytest.raises(HomeAssistantError) as err:
         await _call(hass, "turn_off")
     assert TOKEN not in str(err.value)
-    assert "REDACTED" in str(err.value)
+    assert "TooManyRedirects" in str(err.value)
 
 
 async def test_light_does_not_check_connection(hass, backend, setup_entry):

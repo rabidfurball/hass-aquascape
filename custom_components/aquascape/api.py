@@ -79,8 +79,8 @@ class AquascapeClient:
         """Call an endpoint and return the body.
 
         The token travels in the URL, which aiohttp includes in some error
-        messages. Those are redacted, and the original exception is not
-        chained because its traceback would put the token back in the log.
+        messages, sometimes re-encoded. So only the kind of error is reported,
+        and the original exception is not chained, as its traceback is logged.
         """
         token = quote(self._token, safe="")
         url = f"{self._base_url}/external/api/{endpoint}?token={token}{extra_query}"
@@ -93,10 +93,7 @@ class AquascapeClient:
                 "The Aquascape backend did not respond in time"
             ) from None
         except (ClientError, UnicodeDecodeError) as err:
-            message = str(err).replace(token, "REDACTED").replace(
-                self._token, "REDACTED"
-            )
-            raise AquascapeAPIError(f"Network error: {message}") from None
+            raise AquascapeAPIError(f"Network error: {type(err).__name__}") from None
 
         # Blynk servers report an unknown token as a 400 rather than a 401. A 403
         # is not treated as one, since a firewall or rate limiter can send it.
