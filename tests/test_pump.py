@@ -31,11 +31,46 @@ async def test_state_and_commands(hass, backend, setup_entry):
     assert backend.writes == [{"V2": "8"}, {"V1": "0"}, {"V1": "1", "V2": "3"}]
 
 
+async def test_offline_pump_is_unavailable_and_recovers(hass, backend, setup_entry):
+    entry = await setup_entry()
+    backend.online = False
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "unavailable"
+
+    backend.online = True
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "on"
+
+
+async def test_starts_up_while_pump_is_offline(hass, backend, setup_entry):
+    backend.online = False
+    await setup_entry()
+    assert hass.states.get(FAN).state == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "pins", [{}, {"v2": 5}, {"v1": None, "v2": 5}, {"v1": "x"}, {"error": "x"}, []]
+)
+async def test_unusable_power_is_not_off(hass, backend, setup_entry, pins):
+    entry = await setup_entry()
+    backend.pins = pins
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "unavailable"
+
+
 async def test_real_off_is_still_off(hass, backend, setup_entry):
     entry = await setup_entry()
     backend.pins["v1"] = 0
     await _poll(hass, entry)
     assert hass.states.get(FAN).state == "off"
+
+
+async def test_missing_speed_is_unknown(hass, backend, setup_entry):
+    entry = await setup_entry()
+    del backend.pins["v2"]
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "on"
+    assert hass.states.get(FAN).attributes["percentage"] is None
 
 
 async def test_slow_command_explains_itself_and_rechecks(

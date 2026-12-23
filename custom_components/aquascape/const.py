@@ -33,7 +33,6 @@ PIN_RSSI: Final = "V30"
 PIN_PUMP_SPEED: Final = "V2"
 PUMP_SPEED_MIN: Final = 1
 PUMP_SPEED_MAX: Final = 10
-PUMP_SPEED_DEFAULT: Final = 1
 PUMP_SIGNATURE_PINS: Final = frozenset({"v10", "v11", "v13", "v14", "v15"})
 
 # V3 string format: fields separated by null bytes

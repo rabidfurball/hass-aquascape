@@ -23,7 +23,6 @@ from .const import (
     PIN_POWER,
     PIN_PUMP_SPEED,
     PUMP_MODEL,
-    PUMP_SPEED_MIN,
     pump_percentage_to_speed,
     pump_speed_to_percentage,
 )
@@ -66,16 +65,20 @@ class AquascapePumpFan(CoordinatorEntity[AquascapeCoordinator], FanEntity):
         )
 
     @property
+    def available(self) -> bool:
+        """Report unavailable while the pump is offline, not its stale state."""
+        return super().available and self.coordinator.data["online"]
+
+    @property
     def is_on(self) -> bool:
         return bool(self.coordinator.data.get("power"))
 
     @property
-    def percentage(self) -> int:
+    def percentage(self) -> int | None:
         if not self.is_on:
             return 0
-        return pump_speed_to_percentage(
-            int(self.coordinator.data.get("pump_speed", PUMP_SPEED_MIN))
-        )
+        speed = self.coordinator.data.get("pump_speed")
+        return None if speed is None else pump_speed_to_percentage(speed)
 
     async def async_turn_on(
         self,

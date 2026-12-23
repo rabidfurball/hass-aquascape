@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 import logging
 from typing import Any
@@ -24,7 +25,6 @@ from .const import (
     PIN_PUMP_SPEED,
     PIN_RSSI,
     PIN_V3,
-    PUMP_SPEED_DEFAULT,
     PUMP_SPEED_MAX,
     PUMP_SPEED_MIN,
 )
@@ -53,25 +53,37 @@ class AquascapeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Pull /getAll and shape it for the entities."""
+        # Entries created before pump support are lighting hubs.
+        device_type = self.entry.data.get(CONF_DEVICE_TYPE, DEVICE_TYPE_LIGHT)
+        is_pump = device_type == DEVICE_TYPE_PUMP
+        online = True
         try:
-            raw = await self.client.get_all()
+            if is_pump:
+                # getAll does not say whether the pump is online and may return
+                # its last known pins, so check the connection separately.
+                raw, online = await asyncio.gather(
+                    self.client.get_all(), self.client.is_connected()
+                )
+            else:
+                raw = await self.client.get_all()
         except AquascapeAPIError as err:
             raise UpdateFailed(str(err)) from err
 
-        # Entries created before pump support are lighting hubs.
-        device_type = self.entry.data.get(CONF_DEVICE_TYPE, DEVICE_TYPE_LIGHT)
-        if device_type == DEVICE_TYPE_PUMP:
+        if is_pump:
             try:
-                speed = int(float(raw.get(PIN_PUMP_SPEED.lower(), PUMP_SPEED_DEFAULT)))
-            except (TypeError, ValueError):
-                speed = PUMP_SPEED_DEFAULT
-            speed = max(PUMP_SPEED_MIN, min(PUMP_SPEED_MAX, speed))
+                power = int(float(raw[PIN_POWER.lower()])) == 1
+            except (KeyError, TypeError, ValueError, OverflowError):
+                # Guessing "off" could mislead automations.
+                raise UpdateFailed("Pump reported no usable power state") from None
+            speed: int | None
             try:
-                power = int(float(raw.get(PIN_POWER.lower(), 0))) == 1
-            except (TypeError, ValueError):
-                power = False
+                speed = int(float(raw[PIN_PUMP_SPEED.lower()]))
+                speed = max(PUMP_SPEED_MIN, min(PUMP_SPEED_MAX, speed))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                speed = None
             return {
                 "device_type": DEVICE_TYPE_PUMP,
+                "online": online,
                 "power": power,
                 "pump_speed": speed,
             }
