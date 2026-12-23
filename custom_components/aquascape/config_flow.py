@@ -114,14 +114,11 @@ class AquascapeConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
         """Return the options flow handler."""
-        return AquascapeOptionsFlow(config_entry)
+        return AquascapeOptionsFlow()
 
 
 class AquascapeOptionsFlow(OptionsFlow):
     """Allow the user to tweak the poll interval after setup."""
-
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        self.config_entry = config_entry
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
