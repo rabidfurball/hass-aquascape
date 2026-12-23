@@ -85,7 +85,10 @@ class AquascapeClient:
         token = quote(self._token, safe="")
         url = f"{self._base_url}/external/api/{endpoint}?token={token}{extra_query}"
         try:
-            async with self._session.get(url, timeout=REQUEST_TIMEOUT) as resp:
+            # A redirect could pass the token on, or make a write look successful.
+            async with self._session.get(
+                url, timeout=REQUEST_TIMEOUT, allow_redirects=False
+            ) as resp:
                 status = resp.status
                 text = await resp.text()
         except TimeoutError:
@@ -99,7 +102,7 @@ class AquascapeClient:
         # is not treated as one, since a firewall or rate limiter can send it.
         if status == 401 or (status == 400 and "invalid token" in text.lower()):
             raise AquascapeAuthError(f"Token rejected (HTTP {status})")
-        if status >= 400:
+        if status >= 300:
             raise AquascapeAPIError(f"Backend error: HTTP {status}")
         return text
 
