@@ -53,6 +53,7 @@ async def test_setup_hides_token_from_unique_id(hass, backend, allow_http):
         (401, "invalid_auth"),
         ("blynk_bad_token", "invalid_auth"),
         (400, "cannot_connect"),
+        (403, "cannot_connect"),
         ("html", "cannot_connect"),
         ("slow", "cannot_connect"),
     ],
@@ -83,7 +84,7 @@ async def test_options_change_poll_interval(hass, setup_entry):
     assert coordinator.update_interval.total_seconds() == 30
 
 
-@pytest.mark.parametrize("fail", [401, 403, "blynk_bad_token"])
+@pytest.mark.parametrize("fail", [401, "blynk_bad_token"])
 async def test_reauth_while_running(hass, backend, setup_entry, caplog, fail):
     entry = await setup_entry()
     backend.fail = fail
@@ -103,7 +104,7 @@ async def test_reauth_while_running(hass, backend, setup_entry, caplog, fail):
 async def test_reauth_at_startup(hass, backend, setup_entry):
     backend.valid_tokens = {NEW_TOKEN}
     entry = await setup_entry()
-    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.state is ConfigEntryState.SETUP_RETRY
     assert (await _reauth(hass, NEW_TOKEN))["reason"] == "reauth_successful"
     assert entry.state is ConfigEntryState.LOADED
 

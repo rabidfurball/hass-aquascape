@@ -98,8 +98,9 @@ class AquascapeClient:
             )
             raise AquascapeAPIError(f"Network error: {message}") from None
 
-        # Blynk servers report an unknown token as a 400 rather than a 401.
-        if status in (401, 403) or (status == 400 and "invalid token" in text.lower()):
+        # Blynk servers report an unknown token as a 400 rather than a 401. A 403
+        # is not treated as one, since a firewall or rate limiter can send it.
+        if status == 401 or (status == 400 and "invalid token" in text.lower()):
             raise AquascapeAuthError(f"Token rejected (HTTP {status})")
         if status >= 400:
             raise AquascapeAPIError(f"Backend error: HTTP {status}")

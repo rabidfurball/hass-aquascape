@@ -34,11 +34,15 @@ class FakeBackend:
         self.hold_reply: asyncio.Event | None = None  # delays getAll replies
         self.url = ""
 
+    @staticmethod
+    def _bad_token() -> web.Response:
+        return web.Response(status=400, text='{"error":{"message":"Invalid token."}}')
+
     async def handle(self, request: web.Request) -> web.Response:
         endpoint = request.path.rsplit("/", 1)[1]
         self.requests.append(endpoint)
         if request.query.get("token") not in self.valid_tokens:
-            return web.Response(status=401)
+            return self._bad_token()
         if endpoint == "update":
             write = {k: v for k, v in request.query.items() if k != "token"}
             self.writes.append(write)
@@ -54,9 +58,7 @@ class FakeBackend:
             elif self.fail == "html":
                 return web.Response(text="<html>Maintenance</html>")
             elif self.fail == "blynk_bad_token":
-                return web.Response(
-                    status=400, text='{"error":{"message":"Invalid token."}}'
-                )
+                return self._bad_token()
             elif self.fail is not None:
                 return web.Response(status=self.fail)
         if endpoint == "getAll":

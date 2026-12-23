@@ -1,6 +1,7 @@
 """Pump state, commands and error handling."""
 
 import asyncio
+from datetime import timedelta
 import logging
 
 from homeassistant.exceptions import HomeAssistantError
@@ -95,7 +96,7 @@ def test_production_timeout():
     assert api.REQUEST_TIMEOUT.total == 10
 
 
-@pytest.mark.parametrize("fail", [400, 500, "loop", "html", "slow"])
+@pytest.mark.parametrize("fail", [400, 403, 500, "loop", "html", "slow"])
 async def test_poll_errors_are_unavailable_without_leaking_token(
     hass, backend, setup_entry, short_timeout, caplog, fail
 ):
@@ -297,3 +298,17 @@ async def test_remove_just_after_command(hass, backend, setup_entry):
     await asyncio.sleep(0.8)
     assert backend.requests == []
     assert hass.states.get(FAN) is None
+
+
+@pytest.mark.parametrize("fail", [401, 403, "blynk_bad_token"])
+async def test_recovers_after_a_mistaken_rejection(hass, backend, setup_entry, fail):
+    entry = await setup_entry()
+    hass.data["aquascape"][entry.entry_id].update_interval = timedelta(seconds=0.5)
+    backend.fail = fail
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "unavailable"
+
+    backend.fail = None
+    await asyncio.sleep(2)
+    await hass.async_block_till_done()
+    assert hass.states.get(FAN).state == "on"

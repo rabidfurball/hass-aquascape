@@ -10,7 +10,6 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -76,7 +75,10 @@ class AquascapeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 raw = await self.client.get_all()
         except AquascapeAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
+            # Not ConfigEntryAuthFailed: it stops polling for good, so a single
+            # mistaken rejection would leave the pump unavailable.
+            self.entry.async_start_reauth(self.hass)
+            raise UpdateFailed(str(err)) from err
         except AquascapeAPIError as err:
             raise UpdateFailed(str(err)) from err
 
