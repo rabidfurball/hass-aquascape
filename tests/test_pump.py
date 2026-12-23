@@ -6,6 +6,8 @@ import logging
 from homeassistant.exceptions import HomeAssistantError
 import pytest
 
+from custom_components.aquascape import coordinator as coordinator_module
+
 from .conftest import FAN, TOKEN
 
 
@@ -152,6 +154,95 @@ async def test_unknown_connection_is_unavailable(
     assert hass.states.get(FAN).state == "unavailable"
 
     backend.fail = backend.status_text = None
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "on"
+
+
+async def test_command_during_poll_is_not_overwritten(
+    hass, backend, setup_entry, monkeypatch
+):
+    monkeypatch.setattr(coordinator_module, "COMMAND_HOLD_SECONDS", 0.4)
+    entry = await setup_entry()
+    backend.hold_reply = asyncio.Event()
+    backend.requests.clear()
+    poll = hass.async_create_task(_poll(hass, entry))
+    while "getAll" not in backend.requests:
+        await asyncio.sleep(0.01)
+
+    await _call(hass, "turn_off")
+    await asyncio.sleep(0.5)  # longer than the hold
+    backend.hold_reply.set()
+    await poll
+    assert hass.states.get(FAN).state == "off"
+
+
+async def test_lagging_backend_does_not_flip_state(
+    hass, backend, setup_entry, monkeypatch
+):
+    monkeypatch.setattr(coordinator_module, "COMMAND_HOLD_SECONDS", 1)
+    entry = await setup_entry()
+    backend.apply_writes = False
+    await _call(hass, "turn_off")
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "off"
+
+    # The backend catches up, and its answer is used from then on.
+    backend.pins["v1"] = 0
+    await asyncio.sleep(1.1)
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "off"
+    backend.pins["v1"] = 1
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "on"
+
+
+async def test_ignored_command_is_corrected(hass, backend, setup_entry, monkeypatch):
+    monkeypatch.setattr(coordinator_module, "COMMAND_HOLD_SECONDS", 0.3)
+    await setup_entry()
+    backend.apply_writes = False
+    await _call(hass, "turn_off")
+    assert hass.states.get(FAN).state == "off"
+    await asyncio.sleep(0.8)
+    await hass.async_block_till_done()
+    assert hass.states.get(FAN).state == "on"
+
+
+async def test_disagreeing_poll_schedules_its_own_recheck(
+    hass, backend, setup_entry, monkeypatch
+):
+    monkeypatch.setattr(coordinator_module, "COMMAND_HOLD_SECONDS", 1)
+    await setup_entry()
+    backend.apply_writes = False
+    await _call(hass, "turn_off")
+    await asyncio.sleep(0.8)
+    assert hass.states.get(FAN).state == "off"
+    await asyncio.sleep(0.5)
+    await hass.async_block_till_done()
+    assert hass.states.get(FAN).state == "on"
+
+
+async def test_automation_sees_ignored_command_within_ten_seconds(
+    hass, backend, setup_entry
+):
+    """Automations wait about 10 seconds, then retry if the fan did not change."""
+    await setup_entry()
+    backend.apply_writes = False
+    await _call(hass, "turn_off")
+    await asyncio.sleep(1)
+    assert hass.states.get(FAN).state == "off"
+    await asyncio.sleep(5)
+    await hass.async_block_till_done()
+    assert hass.states.get(FAN).state == "on"
+
+
+async def test_timed_out_command_is_not_held_against_backend(
+    hass, backend, setup_entry, short_timeout
+):
+    entry = await setup_entry()
+    await _call(hass, "turn_off")
+    backend.fail, backend.fail_on = "slow", {"update"}
+    with pytest.raises(HomeAssistantError):
+        await _call(hass, "turn_on")
     await _poll(hass, entry)
     assert hass.states.get(FAN).state == "on"
 

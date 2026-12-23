@@ -107,10 +107,17 @@ class AquascapePumpFan(CoordinatorEntity[AquascapeCoordinator], FanEntity):
         await self.coordinator.async_request_refresh_soon()
 
     async def _write_pins(self, values: dict[str, int]) -> None:
+        changes: dict[str, bool | int] = {}
+        if PIN_POWER in values:
+            changes["power"] = values[PIN_POWER] == 1
+        if PIN_PUMP_SPEED in values:
+            changes["pump_speed"] = values[PIN_PUMP_SPEED]
+
         try:
             await self.coordinator.client.write_pins(values)
         except AquascapeTimeoutError as err:
             # The pump may have acted on it, so go and find out.
+            self.coordinator.async_command_unconfirmed(changes)
             await self.coordinator.async_request_refresh_soon()
             raise HomeAssistantError(
                 f"{err}. The command may still have reached the pump"
@@ -118,9 +125,4 @@ class AquascapePumpFan(CoordinatorEntity[AquascapeCoordinator], FanEntity):
         except AquascapeAPIError as err:
             raise HomeAssistantError(str(err)) from err
 
-        data = dict(self.coordinator.data)
-        if PIN_POWER in values:
-            data["power"] = values[PIN_POWER] == 1
-        if PIN_PUMP_SPEED in values:
-            data["pump_speed"] = values[PIN_PUMP_SPEED]
-        self.coordinator.async_set_updated_data(data)
+        self.coordinator.async_command_sent(changes)
