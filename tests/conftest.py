@@ -43,7 +43,9 @@ class FakeBackend:
             write = {k: v for k, v in request.query.items() if k != "token"}
             self.writes.append(write)
             if self.apply_writes and self.fail in (None, "slow"):
-                self.pins.update({k.lower(): v for k, v in write.items()})
+                # Like the real backend, apply only the first pin of a request.
+                pin, value = next(iter(write.items()))
+                self.pins[pin.lower()] = value
         if endpoint in self.fail_on:
             if self.fail == "slow":
                 await asyncio.sleep(0.6)

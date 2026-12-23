@@ -30,23 +30,20 @@ If you find the protocol has shifted, please open an issue or PR.
 |---|---|---|
 | GET | `/getAll?token=<T>` | Returns JSON of all populated virtual pins |
 | GET | `/get?token=<T>&V1&V2&...` | Returns JSON of specific pins |
-| GET | `/update?token=<T>&V1=1&V2=80` | Writes one or more pins (multi-pin batch ok in one request) |
+| GET | `/update?token=<T>&V1=1` | Writes a pin. Send one pin per request (see below) |
 | GET | `/isHardwareConnected?token=<T>` | Returns `true` / `false` for whether the device's hardware-side socket is online |
 
 There's no documented `getProperty` endpoint on this backend (the call
 returns 404), so widget metadata isn't exposed.
 
-### Multi-pin batch update
+### Writing several pins
 
-The `/update` endpoint accepts multiple pin assignments in one request:
+Send one `/update` request per pin. The endpoint accepts several pins and
+returns success, but on a Smart Pump Receiver only the first one was applied:
+`/update?token=<T>&V2=1&V1=1` left the pump off.
 
-```
-GET /external/api/update?token=<T>&V1=1&V2=80&V8=5000
-```
-
-This is a Blynk feature; the integration doesn't need to use it, but it's
-useful for short atomic state changes (e.g., turning the lights on at a
-specific brightness in one call).
+Blynk documents a separate endpoint for this,
+`/batch/update?token=<T>&V1=1&V2=80`. It has not been tested on this backend.
 
 ---
 

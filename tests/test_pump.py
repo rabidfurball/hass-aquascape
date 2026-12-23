@@ -7,6 +7,7 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 
 from custom_components.aquascape import coordinator as coordinator_module
+from custom_components.aquascape.api import AquascapeAPIError
 
 from .conftest import FAN, TOKEN
 
@@ -30,7 +31,7 @@ async def test_state_and_commands(hass, backend, setup_entry):
     await _call(hass, "set_percentage", percentage=80)
     await _call(hass, "turn_off")
     await _call(hass, "turn_on", percentage=30)
-    assert backend.writes == [{"V2": "8"}, {"V1": "0"}, {"V1": "1", "V2": "3"}]
+    assert backend.writes == [{"V2": "8"}, {"V1": "0"}, {"V1": "1"}, {"V2": "3"}]
 
 
 async def test_offline_pump_is_unavailable_and_recovers(hass, backend, setup_entry):
@@ -136,9 +137,40 @@ async def test_speed_while_off_turns_pump_on(hass, backend, setup_entry):
     backend.pins["v1"] = 0
     await setup_entry()
     await _call(hass, "set_percentage", percentage=70)
-    assert backend.writes == [{"V1": "1", "V2": "7"}]
+    assert backend.writes == [{"V1": "1"}, {"V2": "7"}]
+    assert (backend.pins["v1"], backend.pins["v2"]) == ("1", "7")
+    await asyncio.sleep(5.5)  # past the hold, so this is the backend's answer
+    await hass.async_block_till_done()
     assert hass.states.get(FAN).state == "on"
     assert hass.states.get(FAN).attributes["percentage"] == 70
+
+
+async def test_turn_on_with_speed_applies_both(hass, backend, setup_entry):
+    entry = await setup_entry()
+    await _call(hass, "turn_on", percentage=40)
+    assert (backend.pins["v1"], backend.pins["v2"]) == ("1", "4")
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).attributes["percentage"] == 40
+
+
+async def test_failure_between_power_and_speed(
+    hass, backend, setup_entry, monkeypatch
+):
+    backend.pins["v1"] = 0
+    entry = await setup_entry()
+    client = hass.data["aquascape"][entry.entry_id].client
+    write_pin = client.write_pin
+
+    async def fail_on_speed(pin, value):
+        if pin == "V2":
+            raise AquascapeAPIError("Backend error: HTTP 500")
+        await write_pin(pin, value)
+
+    monkeypatch.setattr(client, "write_pin", fail_on_speed)
+    with pytest.raises(HomeAssistantError, match="HTTP 500"):
+        await _call(hass, "set_percentage", percentage=70)
+    assert hass.states.get(FAN).state == "on"
+    assert hass.states.get(FAN).attributes["percentage"] == 50
 
 
 @pytest.mark.parametrize("problem", [400, 500, "loop", "slow", "odd text"])

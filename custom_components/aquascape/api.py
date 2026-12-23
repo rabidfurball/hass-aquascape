@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import json
 import logging
 from typing import Any
@@ -66,18 +65,15 @@ class AquascapeClient:
     async def write_pin(self, pin: str, value: str | int) -> None:
         """Write a single virtual pin.
 
+        Send one pin per request: the backend accepts several on this endpoint,
+        but was seen to apply only the first and silently drop the rest.
+
         For V3 (color/animation), pre-build the value with `\\x00` separators
         and pass it as a string — this method handles URL-encoding.
         """
-        await self.write_pins({pin: value})
-
-    async def write_pins(self, values: Mapping[str, str | int]) -> None:
-        """Write one or more virtual pins in a single request."""
-        assignments = "".join(
-            f"&{quote(str(pin), safe='')}={quote(str(value), safe='')}"
-            for pin, value in values.items()
+        await self._get(
+            "update", f"&{quote(str(pin), safe='')}={quote(str(value), safe='')}"
         )
-        await self._get("update", assignments)
 
     async def _get(self, endpoint: str, extra_query: str = "") -> str:
         """Call an endpoint and return the body.

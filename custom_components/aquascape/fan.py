@@ -100,29 +100,26 @@ class AquascapePumpFan(CoordinatorEntity[AquascapeCoordinator], FanEntity):
         if percentage <= 0:
             await self.async_turn_off()
             return
-        values = {PIN_PUMP_SPEED: pump_percentage_to_speed(percentage)}
-        if not self.is_on:
-            values[PIN_POWER] = 1
+        values = {} if self.is_on else {PIN_POWER: 1}
+        values[PIN_PUMP_SPEED] = pump_percentage_to_speed(percentage)
         await self._write_pins(values)
         await self.coordinator.async_request_refresh_soon()
 
     async def _write_pins(self, values: dict[str, int]) -> None:
-        changes: dict[str, bool | int] = {}
-        if PIN_POWER in values:
-            changes["power"] = values[PIN_POWER] == 1
-        if PIN_PUMP_SPEED in values:
-            changes["pump_speed"] = values[PIN_PUMP_SPEED]
-
-        try:
-            await self.coordinator.client.write_pins(values)
-        except AquascapeTimeoutError as err:
-            # The pump may have acted on it, so go and find out.
-            self.coordinator.async_command_unconfirmed(changes)
-            await self.coordinator.async_request_refresh_soon()
-            raise HomeAssistantError(
-                f"{err}. The command may still have reached the pump"
-            ) from err
-        except AquascapeAPIError as err:
-            raise HomeAssistantError(str(err)) from err
-
-        self.coordinator.async_command_sent(changes)
+        """Write each pin in turn, showing each one once it is accepted."""
+        for pin, value in values.items():
+            change: dict[str, bool | int] = (
+                {"power": value == 1} if pin == PIN_POWER else {"pump_speed": value}
+            )
+            try:
+                await self.coordinator.client.write_pin(pin, value)
+            except AquascapeTimeoutError as err:
+                # The pump may have acted on it, so go and find out.
+                self.coordinator.async_command_unconfirmed(change)
+                await self.coordinator.async_request_refresh_soon()
+                raise HomeAssistantError(
+                    f"{err}. The command may still have reached the pump"
+                ) from err
+            except AquascapeAPIError as err:
+                raise HomeAssistantError(str(err)) from err
+            self.coordinator.async_command_sent(change)
