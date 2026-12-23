@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 import voluptuous as vol
+from yarl import URL
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.core import callback
@@ -42,6 +43,15 @@ USER_SCHEMA = vol.Schema(
 )
 
 
+def _is_secure_url(url: str) -> bool:
+    """Require HTTPS, because the token is sent in the URL."""
+    try:
+        parsed = URL(url)
+    except ValueError:
+        return False
+    return parsed.scheme == "https" and bool(parsed.host)
+
+
 class AquascapeConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Aquascape."""
 
@@ -61,6 +71,14 @@ class AquascapeConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             await self.async_set_unique_id(token_unique_id(token))
             self._abort_if_unique_id_configured()
+
+            if not _is_secure_url(base_url):
+                errors["base"] = "insecure_url"
+                return self.async_show_form(
+                    step_id="user",
+                    data_schema=USER_SCHEMA,
+                    errors=errors,
+                )
 
             session = async_get_clientsession(self.hass)
             client = AquascapeClient(session, token, base_url=base_url)

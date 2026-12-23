@@ -3,9 +3,15 @@
 from homeassistant.config_entries import ConfigEntryState
 import pytest
 
+from custom_components.aquascape import config_flow
 from custom_components.aquascape.const import token_unique_id
 
 from .conftest import FAN, TOKEN
+
+@pytest.fixture
+def allow_http(monkeypatch):
+    monkeypatch.setattr(config_flow, "_is_secure_url", lambda url: True)
+
 
 async def _submit(hass, url, token=TOKEN):
     flow = await hass.config_entries.flow.async_init(
@@ -18,7 +24,7 @@ async def _submit(hass, url, token=TOKEN):
     return result
 
 
-async def test_setup_hides_token_from_unique_id(hass, backend):
+async def test_setup_hides_token_from_unique_id(hass, backend, allow_http):
     result = await _submit(hass, backend.url)
     assert result["type"] == "create_entry"
     entry = result["result"]
@@ -38,9 +44,18 @@ async def test_setup_hides_token_from_unique_id(hass, backend):
         ("slow", "cannot_connect"),
     ],
 )
-async def test_setup_errors(hass, backend, short_timeout, fail, error):
+async def test_setup_errors(hass, backend, allow_http, short_timeout, fail, error):
     backend.fail = fail
     assert (await _submit(hass, backend.url))["errors"] == {"base": error}
+
+
+@pytest.mark.parametrize("url", ["http://example.com", "not a url", "https://", ""])
+async def test_setup_requires_https(hass, url):
+    assert (await _submit(hass, url))["errors"] == {"base": "insecure_url"}
+
+
+def test_default_url_is_secure():
+    assert config_flow._is_secure_url(config_flow.DEFAULT_BASE_URL)
 
 
 async def test_options_change_poll_interval(hass, setup_entry):

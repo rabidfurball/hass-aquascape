@@ -14,7 +14,8 @@
     "error": {
       "invalid_auth": "Invalid auth token.",
       "cannot_connect": "Cannot reach the Aquascape backend.",
-      "unsupported_device": "The token is valid, but the device type is not supported."
+      "unsupported_device": "The token is valid, but the device type is not supported.",
+      "insecure_url": "The server URL must start with https://, because the token is sent with every request."
     },
     "abort": {
       "already_configured": "This token is already configured."
