@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 from typing import Any
 
@@ -42,6 +43,8 @@ USER_SCHEMA = vol.Schema(
     }
 )
 
+REAUTH_SCHEMA = vol.Schema({vol.Required(CONF_TOKEN): str})
+
 
 def _is_secure_url(url: str) -> bool:
     """Require HTTPS, because the token is sent in the URL."""
@@ -52,11 +55,46 @@ def _is_secure_url(url: str) -> bool:
     return parsed.scheme == "https" and bool(parsed.host)
 
 
+def _detect_device_type(state: dict[str, Any]) -> str | None:
+    """Work out the device type from the pins it reports."""
+    pins = {str(key).lower() for key in state}
+    if PIN_V3.lower() in pins:
+        return DEVICE_TYPE_LIGHT
+    if {PIN_POWER.lower(), PIN_PUMP_SPEED.lower()} <= pins and (
+        pins & PUMP_SIGNATURE_PINS
+    ):
+        return DEVICE_TYPE_PUMP
+    return None
+
+
 class AquascapeConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Aquascape."""
 
     VERSION = 1
     MINOR_VERSION = 2
+
+    async def _async_probe(
+        self, name: str, token: str, base_url: str
+    ) -> tuple[str | None, dict[str, str]]:
+        """Check a token, returning the device type and any form errors."""
+        client = AquascapeClient(
+            async_get_clientsession(self.hass), token, base_url=base_url
+        )
+        try:
+            connected = await client.is_connected()
+            state = await client.get_all()
+        except AquascapeAuthError:
+            return None, {"base": "invalid_auth"}
+        except AquascapeAPIError:
+            return None, {"base": "cannot_connect"}
+        device_type = _detect_device_type(state)
+        if device_type is None:
+            return None, {"base": "unsupported_device"}
+        if not connected:
+            # Token is valid but the device is offline. Allow the user to
+            # proceed — they may want to set it up before plugging it in.
+            _LOGGER.warning("Aquascape device %s reports it is offline", name)
+        return device_type, {}
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -65,6 +103,7 @@ class AquascapeConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            name = user_input[CONF_NAME]
             token = user_input[CONF_TOKEN].strip()
             base_url = (
                 user_input.get(CONF_BASE_URL, DEFAULT_BASE_URL).strip().rstrip("/")
@@ -74,59 +113,65 @@ class AquascapeConfigFlow(ConfigFlow, domain=DOMAIN):
 
             if not _is_secure_url(base_url):
                 errors["base"] = "insecure_url"
-                return self.async_show_form(
-                    step_id="user",
-                    data_schema=USER_SCHEMA,
-                    errors=errors,
-                )
-
-            session = async_get_clientsession(self.hass)
-            client = AquascapeClient(session, token, base_url=base_url)
-            try:
-                connected = await client.is_connected()
-                state = await client.get_all()
-            except AquascapeAuthError:
-                errors["base"] = "invalid_auth"
-            except AquascapeAPIError:
-                errors["base"] = "cannot_connect"
             else:
-                pins = {str(key).lower() for key in state}
-                if PIN_V3.lower() in pins:
-                    device_type = DEVICE_TYPE_LIGHT
-                elif (
-                    PIN_POWER.lower() in pins
-                    and PIN_PUMP_SPEED.lower() in pins
-                    and bool(pins & PUMP_SIGNATURE_PINS)
-                ):
-                    device_type = DEVICE_TYPE_PUMP
-                else:
-                    errors["base"] = "unsupported_device"
-                    return self.async_show_form(
-                        step_id="user",
-                        data_schema=USER_SCHEMA,
-                        errors=errors,
+                device_type, errors = await self._async_probe(name, token, base_url)
+                if not errors:
+                    return self.async_create_entry(
+                        title=name,
+                        data={
+                            CONF_NAME: name,
+                            CONF_TOKEN: token,
+                            CONF_BASE_URL: base_url,
+                            CONF_DEVICE_TYPE: device_type,
+                        },
                     )
-                if not connected:
-                    # Token is valid but the device is offline. Allow the
-                    # user to proceed — they may want to set it up before
-                    # plugging in the hub.
-                    _LOGGER.warning(
-                        "Aquascape hub for %s reports hardware disconnected",
-                        user_input[CONF_NAME],
-                    )
-                return self.async_create_entry(
-                    title=user_input[CONF_NAME],
-                    data={
-                        CONF_NAME: user_input[CONF_NAME],
-                        CONF_TOKEN: token,
-                        CONF_BASE_URL: base_url,
-                        CONF_DEVICE_TYPE: device_type,
-                    },
-                )
 
         return self.async_show_form(
             step_id="user",
             data_schema=USER_SCHEMA,
+            errors=errors,
+        )
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> FlowResult:
+        """Start asking for a new token after the backend rejected the old one."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Take a replacement token for an existing device."""
+        errors: dict[str, str] = {}
+        entry = self._get_reauth_entry()
+
+        if user_input is not None:
+            token = user_input[CONF_TOKEN].strip()
+            unique_id = token_unique_id(token)
+            other = await self.async_set_unique_id(unique_id)
+            if other is not None and other.entry_id != entry.entry_id:
+                return self.async_abort(reason="already_configured")
+
+            device_type, errors = await self._async_probe(
+                entry.title, token, entry.data.get(CONF_BASE_URL, DEFAULT_BASE_URL)
+            )
+            if not errors and device_type != entry.data.get(
+                CONF_DEVICE_TYPE, DEVICE_TYPE_LIGHT
+            ):
+                errors["base"] = "wrong_device_type"
+            if not errors:
+                changed = self.hass.config_entries.async_update_entry(
+                    entry,
+                    data={**entry.data, CONF_TOKEN: token},
+                    unique_id=unique_id,
+                )
+                # A loaded entry reloads itself through its update listener.
+                if not changed or not entry.update_listeners:
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(reason="reauth_successful")
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=REAUTH_SCHEMA,
+            description_placeholders={"name": entry.title},
             errors=errors,
         )
 

@@ -1,12 +1,15 @@
 """Setup, options, re-authentication and migration."""
 
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 import pytest
 
 from custom_components.aquascape import config_flow
 from custom_components.aquascape.const import token_unique_id
 
 from .conftest import FAN, TOKEN
+
+NEW_TOKEN = "NEWTOKENnewtokenNEWTOKENnew12345"
+
 
 @pytest.fixture
 def allow_http(monkeypatch):
@@ -19,6 +22,16 @@ async def _submit(hass, url, token=TOKEN):
     )
     result = await hass.config_entries.flow.async_configure(
         flow["flow_id"], {"name": "Fountain", "token": token, "base_url": url}
+    )
+    await hass.async_block_till_done()
+    return result
+
+
+async def _reauth(hass, token):
+    (flow,) = hass.config_entries.flow.async_progress()
+    assert flow["step_id"] == "reauth_confirm"
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"token": token}
     )
     await hass.async_block_till_done()
     return result
@@ -68,6 +81,42 @@ async def test_options_change_poll_interval(hass, setup_entry):
     await hass.async_block_till_done()
     coordinator = hass.data["aquascape"][entry.entry_id]
     assert coordinator.update_interval.total_seconds() == 30
+
+
+@pytest.mark.parametrize("fail", [401, 403, "blynk_bad_token"])
+async def test_reauth_while_running(hass, backend, setup_entry, caplog, fail):
+    entry = await setup_entry()
+    backend.fail = fail
+    await hass.data["aquascape"][entry.entry_id].async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(FAN).state == "unavailable"
+
+    assert (await _reauth(hass, "wrong"))["errors"] == {"base": "invalid_auth"}
+    backend.fail, backend.valid_tokens = None, {NEW_TOKEN}
+    assert (await _reauth(hass, NEW_TOKEN))["reason"] == "reauth_successful"
+    assert entry.data["token"] == NEW_TOKEN
+    assert entry.unique_id == token_unique_id(NEW_TOKEN)
+    assert hass.states.get(FAN).state == "on"
+    assert "update listener" not in caplog.text
+
+
+async def test_reauth_at_startup(hass, backend, setup_entry):
+    backend.valid_tokens = {NEW_TOKEN}
+    entry = await setup_entry()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert (await _reauth(hass, NEW_TOKEN))["reason"] == "reauth_successful"
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_reauth_rejects_other_devices(hass, backend, make_entry, setup_entry):
+    make_entry(unique_id=token_unique_id(NEW_TOKEN), disabled_by=ConfigEntryDisabler.USER)
+    backend.valid_tokens = set()
+    entry = await setup_entry()
+    backend.valid_tokens = {NEW_TOKEN, "light"}
+    backend.pins = {"v1": 1, "v2": 5, "v3": "x"}
+    assert (await _reauth(hass, "light"))["errors"] == {"base": "wrong_device_type"}
+    assert (await _reauth(hass, NEW_TOKEN))["reason"] == "already_configured"
+    assert entry.data["token"] == TOKEN
 
 
 async def test_migration_replaces_token_unique_id(hass, setup_entry):

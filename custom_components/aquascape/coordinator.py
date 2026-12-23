@@ -9,9 +9,10 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import AquascapeAPIError, AquascapeClient, parse_v3
+from .api import AquascapeAPIError, AquascapeAuthError, AquascapeClient, parse_v3
 from .const import (
     CONF_SCAN_INTERVAL,
     CONF_DEVICE_TYPE,
@@ -66,6 +67,8 @@ class AquascapeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             else:
                 raw = await self.client.get_all()
+        except AquascapeAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
         except AquascapeAPIError as err:
             raise UpdateFailed(str(err)) from err
 
