@@ -33,6 +33,7 @@ from .const import (
     SPEED_DEFAULT,
     SPEED_MAX,
     SPEED_MIN,
+    token_unique_id,
 )
 from .coordinator import AquascapeCoordinator
 
@@ -75,6 +76,20 @@ SOLID_COLOR_SCHEMA = vol.Schema(
         ),
     }
 )
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Stop using the secret token as the entry's unique ID.
+
+    Only the minor version changes, so going back to an older release works.
+    """
+    if entry.version == 1 and entry.minor_version < 2:
+        hass.config_entries.async_update_entry(
+            entry,
+            unique_id=token_unique_id(entry.data[CONF_TOKEN]),
+            minor_version=2,
+        )
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
