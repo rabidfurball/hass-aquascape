@@ -36,6 +36,17 @@ If you find the protocol has shifted, please open an issue or PR.
 There's no documented `getProperty` endpoint on this backend (the call
 returns 404), so widget metadata isn't exposed.
 
+### Rejected tokens
+
+An unknown token returns HTTP 400 with
+`{"error":{"message":"Invalid token."}}`, not 401.
+
+### Offline devices
+
+`/getAll` keeps returning the last known values while a device is offline, so
+an unplugged pump still reads as on. Use `/isHardwareConnected` as well. It can
+take a few minutes to become `false`.
+
 ### Writing several pins
 
 Send one `/update` request per pin. The endpoint accepts several pins and
