@@ -32,7 +32,13 @@ async def test_state_and_commands(hass, backend, setup_entry):
     await _call(hass, "set_percentage", percentage=80)
     await _call(hass, "turn_off")
     await _call(hass, "turn_on", percentage=30)
-    assert backend.writes == [{"V2": "8"}, {"V1": "0"}, {"V1": "1"}, {"V2": "3"}]
+    assert backend.writes == [
+        {"V1": "1"},
+        {"V2": "8"},
+        {"V1": "0"},
+        {"V1": "1"},
+        {"V2": "3"},
+    ]
 
 
 async def test_offline_pump_is_unavailable_and_recovers(hass, backend, setup_entry):
@@ -401,3 +407,12 @@ async def test_slow_poll_from_during_the_hold_is_not_trusted(
     await asyncio.sleep(0.5)
     await hass.async_block_till_done()
     assert hass.states.get(FAN).state == "off"
+
+
+async def test_speed_turns_on_a_pump_switched_off_elsewhere(
+    hass, backend, setup_entry
+):
+    await setup_entry()
+    backend.pins["v1"] = 0  # turned off in the Aquascape app since the last poll
+    await _call(hass, "set_percentage", percentage=70)
+    assert (backend.pins["v1"], backend.pins["v2"]) == ("1", "7")

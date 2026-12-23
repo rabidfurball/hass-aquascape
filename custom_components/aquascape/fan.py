@@ -101,9 +101,8 @@ class AquascapePumpFan(CoordinatorEntity[AquascapeCoordinator], FanEntity):
         if percentage <= 0:
             await self.async_turn_off()
             return
-        values = {} if self.is_on else {PIN_POWER: 1}
-        values[PIN_PUMP_SPEED] = pump_percentage_to_speed(percentage)
-        await self._write_pins(values)
+        # Always send power, as the pump may have been turned off elsewhere.
+        await self.async_turn_on(percentage)
 
     async def _write_pins(self, values: dict[str, int]) -> None:
         """Write each pin in turn, then check what the pump really did.
