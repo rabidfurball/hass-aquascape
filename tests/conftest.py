@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from types import ModuleType
 
-from aiohttp import web
+from aiohttp import ClientTimeout, web
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -77,6 +77,13 @@ async def backend(socket_enabled):
     yield fake
     await asyncio.sleep(0.65)  # let slow replies and delayed refreshes finish
     await runner.cleanup()
+
+
+@pytest.fixture
+def short_timeout(monkeypatch):
+    from custom_components.aquascape import api
+
+    monkeypatch.setattr(api, "REQUEST_TIMEOUT", ClientTimeout(total=0.2))
 
 
 @pytest.fixture

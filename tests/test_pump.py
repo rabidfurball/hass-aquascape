@@ -1,8 +1,12 @@
 """Pump state, commands and error handling."""
 
+import asyncio
+import logging
 
+from homeassistant.exceptions import HomeAssistantError
+import pytest
 
-from .conftest import FAN
+from .conftest import FAN, TOKEN
 
 
 async def _poll(hass, entry):
@@ -32,6 +36,49 @@ async def test_real_off_is_still_off(hass, backend, setup_entry):
     backend.pins["v1"] = 0
     await _poll(hass, entry)
     assert hass.states.get(FAN).state == "off"
+
+
+async def test_slow_command_explains_itself_and_rechecks(
+    hass, backend, setup_entry, short_timeout
+):
+    await setup_entry()
+    backend.fail, backend.fail_on = "slow", {"update"}
+    with pytest.raises(HomeAssistantError, match="may still have reached the pump"):
+        await _call(hass, "turn_off")
+    assert backend.writes == [{"V1": "0"}]
+    await asyncio.sleep(0.8)
+    await hass.async_block_till_done()
+    assert hass.states.get(FAN).state == "off"
+
+
+def test_production_timeout():
+    from custom_components.aquascape import api
+
+    assert api.REQUEST_TIMEOUT.total == 10
+
+
+@pytest.mark.parametrize("fail", [400, 500, "loop", "html", "slow"])
+async def test_poll_errors_are_unavailable_without_leaking_token(
+    hass, backend, setup_entry, short_timeout, caplog, fail
+):
+    caplog.set_level(logging.DEBUG)
+    entry = await setup_entry()
+    backend.fail = fail
+    await _poll(hass, entry)
+    assert hass.states.get(FAN).state == "unavailable"
+    assert not hass.config_entries.flow.async_progress()
+    assert "Error fetching" in caplog.text
+    assert "Unexpected error" not in caplog.text
+    assert TOKEN not in caplog.text
+
+
+async def test_command_error_does_not_leak_token(hass, backend, setup_entry):
+    await setup_entry()
+    backend.fail = "loop"
+    with pytest.raises(HomeAssistantError) as err:
+        await _call(hass, "turn_off")
+    assert TOKEN not in str(err.value)
+    assert "REDACTED" in str(err.value)
 
 
 async def test_light_does_not_check_connection(hass, backend, setup_entry):

@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
 import logging
 from typing import Any
 from urllib.parse import quote
 
-from aiohttp import ClientError, ClientSession
+from aiohttp import ClientError, ClientSession, ClientTimeout
 
 from .const import DEFAULT_BASE_URL, V3_DELIM
 
 _LOGGER = logging.getLogger(__name__)
+
+REQUEST_TIMEOUT = ClientTimeout(total=10)
 
 
 class AquascapeAPIError(Exception):
@@ -20,6 +23,10 @@ class AquascapeAPIError(Exception):
 
 class AquascapeAuthError(AquascapeAPIError):
     """Raised when the auth token is rejected."""
+
+
+class AquascapeTimeoutError(AquascapeAPIError):
+    """Raised when the backend is too slow; a write may still have applied."""
 
 
 class AquascapeClient:
@@ -40,34 +47,21 @@ class AquascapeClient:
         self._base_url = base_url.rstrip("/")
 
     async def is_connected(self) -> bool:
-        """Return True if the device's hardware-side WebSocket is online.
-
-        Used both for config-flow validation and as a liveness probe.
-        """
-        url = f"{self._base_url}/external/api/isHardwareConnected?token={self._token}"
-        try:
-            async with self._session.get(url, timeout=10) as resp:
-                if resp.status == 401 or resp.status == 403:
-                    raise AquascapeAuthError(f"Token rejected ({resp.status})")
-                if resp.status == 404 or resp.status >= 500:
-                    raise AquascapeAPIError(f"Backend error: HTTP {resp.status}")
-                text = (await resp.text()).strip().lower()
-                return text == "true"
-        except ClientError as err:
-            raise AquascapeAPIError(f"Network error: {err}") from err
+        """Return True if the device itself is online with the backend."""
+        text = (await self._get("isHardwareConnected")).strip().lower()
+        if text not in ("true", "false"):
+            raise AquascapeAPIError("Unexpected connection status from the backend")
+        return text == "true"
 
     async def get_all(self) -> dict[str, Any]:
         """Fetch every populated virtual pin in a single request."""
-        url = f"{self._base_url}/external/api/getAll?token={self._token}"
         try:
-            async with self._session.get(url, timeout=10) as resp:
-                if resp.status == 401 or resp.status == 403:
-                    raise AquascapeAuthError(f"Token rejected ({resp.status})")
-                if resp.status >= 400:
-                    raise AquascapeAPIError(f"HTTP {resp.status}")
-                return await resp.json(content_type=None)
-        except ClientError as err:
-            raise AquascapeAPIError(f"Network error: {err}") from err
+            data = json.loads(await self._get("getAll"))
+        except ValueError:
+            raise AquascapeAPIError("Backend returned invalid JSON") from None
+        if not isinstance(data, dict):
+            raise AquascapeAPIError("Backend returned an unexpected response")
+        return data
 
     async def write_pin(self, pin: str, value: str | int) -> None:
         """Write a single virtual pin.
@@ -79,24 +73,41 @@ class AquascapeClient:
 
     async def write_pins(self, values: Mapping[str, str | int]) -> None:
         """Write one or more virtual pins in a single request."""
-        assignments = "&".join(
-            f"{quote(str(pin), safe='')}={quote(str(value), safe='')}"
+        assignments = "".join(
+            f"&{quote(str(pin), safe='')}={quote(str(value), safe='')}"
             for pin, value in values.items()
         )
-        url = (
-            f"{self._base_url}/external/api/update"
-            f"?token={quote(self._token, safe='')}&{assignments}"
-        )
+        await self._get("update", assignments)
+
+    async def _get(self, endpoint: str, extra_query: str = "") -> str:
+        """Call an endpoint and return the body.
+
+        The token travels in the URL, which aiohttp includes in some error
+        messages. Those are redacted, and the original exception is not
+        chained because its traceback would put the token back in the log.
+        """
+        token = quote(self._token, safe="")
+        url = f"{self._base_url}/external/api/{endpoint}?token={token}{extra_query}"
         try:
-            async with self._session.get(url, timeout=10) as resp:
-                if resp.status == 401 or resp.status == 403:
-                    raise AquascapeAuthError(f"Token rejected ({resp.status})")
-                if resp.status >= 400:
-                    raise AquascapeAPIError(
-                        f"Write failed for {', '.join(values)}: HTTP {resp.status}"
-                    )
-        except ClientError as err:
-            raise AquascapeAPIError(f"Network error: {err}") from err
+            async with self._session.get(url, timeout=REQUEST_TIMEOUT) as resp:
+                status = resp.status
+                text = await resp.text()
+        except TimeoutError:
+            raise AquascapeTimeoutError(
+                "The Aquascape backend did not respond in time"
+            ) from None
+        except (ClientError, UnicodeDecodeError) as err:
+            message = str(err).replace(token, "REDACTED").replace(
+                self._token, "REDACTED"
+            )
+            raise AquascapeAPIError(f"Network error: {message}") from None
+
+        # Blynk servers report an unknown token as a 400 rather than a 401.
+        if status in (401, 403) or (status == 400 and "invalid token" in text.lower()):
+            raise AquascapeAuthError(f"Token rejected (HTTP {status})")
+        if status >= 400:
+            raise AquascapeAPIError(f"Backend error: HTTP {status}")
+        return text
 
 
 def build_solid_v3(r: int, g: int, b: int) -> str:

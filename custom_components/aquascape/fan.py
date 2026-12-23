@@ -12,7 +12,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api import AquascapeAPIError
+from .api import AquascapeAPIError, AquascapeTimeoutError
 from .const import (
     CONF_DEVICE_TYPE,
     CONF_NAME,
@@ -106,6 +106,12 @@ class AquascapePumpFan(CoordinatorEntity[AquascapeCoordinator], FanEntity):
     async def _write_pins(self, values: dict[str, int]) -> None:
         try:
             await self.coordinator.client.write_pins(values)
+        except AquascapeTimeoutError as err:
+            # The pump may have acted on it, so go and find out.
+            await self.coordinator.async_request_refresh_soon()
+            raise HomeAssistantError(
+                f"{err}. The command may still have reached the pump"
+            ) from err
         except AquascapeAPIError as err:
             raise HomeAssistantError(str(err)) from err
 
