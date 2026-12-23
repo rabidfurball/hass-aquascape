@@ -135,7 +135,7 @@ class AquascapeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def async_command_unconfirmed(self, keys: Iterable[str]) -> None:
-        """Rely on the backend again for values whose command timed out."""
+        """Rely on the backend again for values whose command is not confirmed."""
         for key in keys:
             self._commanded.pop(key, None)
 

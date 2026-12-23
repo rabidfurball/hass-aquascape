@@ -46,20 +46,22 @@ class FakeBackend:
         if endpoint == "update":
             write = {k: v for k, v in request.query.items() if k != "token"}
             self.writes.append(write)
-            if self.apply_writes and self.fail in (None, "slow"):
+            if self.apply_writes and self.fail in (None, "slow", "drop"):
                 # Like the real backend, apply only the first pin of a request.
                 pin, value = next(iter(write.items()))
                 self.pins[pin.lower()] = value
         if endpoint in self.fail_on:
             if self.fail == "slow":
                 await asyncio.sleep(0.6)
+            elif self.fail == "drop":
+                request.transport.close()
             elif self.fail == "loop":
                 raise web.HTTPFound(str(request.rel_url))
             elif self.fail == "html":
                 return web.Response(text="<html>Maintenance</html>")
             elif self.fail == "blynk_bad_token":
                 return self._bad_token()
-            elif self.fail is not None:
+            elif isinstance(self.fail, int):
                 return web.Response(status=self.fail)
         if endpoint == "getAll":
             pins = dict(self.pins)

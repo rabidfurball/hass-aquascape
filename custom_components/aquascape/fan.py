@@ -90,11 +90,9 @@ class AquascapePumpFan(CoordinatorEntity[AquascapeCoordinator], FanEntity):
         if percentage is not None and percentage > 0:
             values[PIN_PUMP_SPEED] = pump_percentage_to_speed(percentage)
         await self._write_pins(values)
-        await self.coordinator.async_request_refresh_soon()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._write_pins({PIN_POWER: 0})
-        await self.coordinator.async_request_refresh_soon()
 
     async def async_set_percentage(self, percentage: int) -> None:
         if percentage <= 0:
@@ -103,23 +101,32 @@ class AquascapePumpFan(CoordinatorEntity[AquascapeCoordinator], FanEntity):
         values = {} if self.is_on else {PIN_POWER: 1}
         values[PIN_PUMP_SPEED] = pump_percentage_to_speed(percentage)
         await self._write_pins(values)
-        await self.coordinator.async_request_refresh_soon()
 
     async def _write_pins(self, values: dict[str, int]) -> None:
-        """Write each pin in turn, showing each one once it is accepted."""
-        for pin, value in values.items():
-            change: dict[str, bool | int] = (
-                {"power": value == 1} if pin == PIN_POWER else {"pump_speed": value}
-            )
-            try:
-                await self.coordinator.client.write_pin(pin, value)
-            except AquascapeTimeoutError as err:
-                # The pump may have acted on it, so go and find out.
-                self.coordinator.async_command_unconfirmed(change)
-                await self.coordinator.async_request_refresh_soon()
-                raise HomeAssistantError(
-                    f"{err}. The command may still have reached the pump"
-                ) from err
-            except AquascapeAPIError as err:
-                raise HomeAssistantError(str(err)) from err
-            self.coordinator.async_command_sent(change)
+        """Write each pin in turn, then check what the pump really did.
+
+        The check also runs if a write fails or the call is cancelled, because
+        an earlier write, or even the failed one, may have been applied.
+        """
+        try:
+            for pin, value in values.items():
+                await self._write_pin(pin, value)
+        finally:
+            await self.coordinator.async_request_refresh_soon()
+
+    async def _write_pin(self, pin: str, value: int) -> None:
+        """Write one pin and show it once the backend accepts it."""
+        change: dict[str, bool | int] = (
+            {"power": value == 1} if pin == PIN_POWER else {"pump_speed": value}
+        )
+        # An earlier command no longer says what this pin should be.
+        self.coordinator.async_command_unconfirmed(change)
+        try:
+            await self.coordinator.client.write_pin(pin, value)
+        except AquascapeTimeoutError as err:
+            raise HomeAssistantError(
+                f"{err}. The command may still have reached the pump"
+            ) from err
+        except AquascapeAPIError as err:
+            raise HomeAssistantError(str(err)) from err
+        self.coordinator.async_command_sent(change)

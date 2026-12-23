@@ -280,7 +280,7 @@ async def test_timed_out_command_is_not_held_against_backend(
     assert hass.states.get(FAN).state == "on"
 
 
-async def test_unload_cancels_pending_recheck(hass, backend, setup_entry):
+async def test_no_recheck_after_unload(hass, backend, setup_entry):
     entry = await setup_entry()
     await _call(hass, "turn_off")
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -312,3 +312,47 @@ async def test_recovers_after_a_mistaken_rejection(hass, backend, setup_entry, f
     await asyncio.sleep(2)
     await hass.async_block_till_done()
     assert hass.states.get(FAN).state == "on"
+
+
+@pytest.mark.parametrize("problem", ["speed fails", "interrupted"])
+async def test_half_finished_command_is_verified(
+    hass, backend, setup_entry, monkeypatch, problem
+):
+    """Power is accepted but ignored, and the speed never gets through."""
+    monkeypatch.setattr(coordinator_module, "COMMAND_HOLD_SECONDS", 0.3)
+    backend.pins["v1"] = 0
+    entry = await setup_entry()
+    backend.apply_writes = False
+    client = hass.data["aquascape"][entry.entry_id].client
+    write_pin = client.write_pin
+    speed_started = asyncio.Event()
+
+    async def block_speed(pin, value):
+        if pin == "V2":
+            speed_started.set()
+            if problem == "speed fails":
+                raise AquascapeAPIError("Backend error: HTTP 500")
+            await asyncio.Event().wait()
+        await write_pin(pin, value)
+
+    monkeypatch.setattr(client, "write_pin", block_speed)
+    command = asyncio.create_task(_call(hass, "turn_on", percentage=50))
+    await speed_started.wait()
+    if problem == "interrupted":
+        command.cancel()
+    with pytest.raises((HomeAssistantError, asyncio.CancelledError)):
+        await command
+    await asyncio.sleep(0.8)
+    await hass.async_block_till_done()
+    assert hass.states.get(FAN).state == "off"
+
+
+async def test_dropped_connection_is_verified(hass, backend, setup_entry):
+    await setup_entry()
+    backend.fail, backend.fail_on = "drop", {"update"}
+    with pytest.raises(HomeAssistantError):
+        await _call(hass, "turn_off")
+    assert backend.pins["v1"] == "0"
+    await asyncio.sleep(0.8)
+    await hass.async_block_till_done()
+    assert hass.states.get(FAN).state == "off"
