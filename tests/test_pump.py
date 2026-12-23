@@ -356,3 +356,25 @@ async def test_dropped_connection_is_verified(hass, backend, setup_entry):
     await asyncio.sleep(0.8)
     await hass.async_block_till_done()
     assert hass.states.get(FAN).state == "off"
+
+
+async def test_newest_command_wins(hass, backend, setup_entry, monkeypatch):
+    backend.pins["v1"] = 0
+    entry = await setup_entry()
+    client = hass.data["aquascape"][entry.entry_id].client
+    write_pin = client.write_pin
+    first_power_sent = asyncio.Event()
+
+    async def slow_first_reply(pin, value):
+        await write_pin(pin, value)
+        if not first_power_sent.is_set():
+            first_power_sent.set()
+            await asyncio.sleep(0.3)
+
+    monkeypatch.setattr(client, "write_pin", slow_first_reply)
+    older = asyncio.create_task(_call(hass, "turn_on", percentage=10))
+    await first_power_sent.wait()
+    await _call(hass, "turn_on", percentage=80)
+    await older
+    assert backend.pins["v2"] == "8"
+    assert hass.states.get(FAN).attributes["percentage"] == 80

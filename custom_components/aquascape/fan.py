@@ -28,6 +28,9 @@ from .const import (
 )
 from .coordinator import AquascapeCoordinator
 
+# Power and speed are separate requests, so finish one command before the next.
+PARALLEL_UPDATES = 1
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
