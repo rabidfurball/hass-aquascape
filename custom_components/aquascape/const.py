@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 from typing import Final
 
@@ -33,7 +34,6 @@ PIN_RSSI: Final = "V30"
 PIN_PUMP_SPEED: Final = "V2"
 PUMP_SPEED_MIN: Final = 1
 PUMP_SPEED_MAX: Final = 10
-PUMP_SPEED_DEFAULT: Final = 1
 PUMP_SIGNATURE_PINS: Final = frozenset({"v10", "v11", "v13", "v14", "v15"})
 
 # V3 string format: fields separated by null bytes
@@ -78,6 +78,11 @@ MODE_OPTIONS: Final = [MODE_FADE, MODE_STROBE]
 MANUFACTURER: Final = "Aquascape"
 MODEL: Final = "Smart Control Hub"
 PUMP_MODEL: Final = "Smart Pump Receiver"
+
+
+def token_unique_id(token: str) -> str:
+    """Identify a device by its token without exposing the token itself."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def pump_percentage_to_speed(percentage: int) -> int:

@@ -30,6 +30,8 @@ not available (local control, MQTT push).
 
 ## Install
 
+Requires Home Assistant 2024.12 or later.
+
 ### HACS (recommended)
 
 1. In HACS → Integrations → ⋮ → **Custom repositories**
@@ -53,6 +55,10 @@ not available (local control, MQTT push).
 3. Enter a name (e.g. "Front Yard Fountain") and paste the token
 
 To add another hub, repeat with the new device's token.
+
+If you change the server URL, it must use `https://`, because the token is sent
+with every request. If the backend rejects a saved token, Home Assistant asks
+for a new one.
 
 ## Services
 
@@ -96,6 +102,13 @@ Set a solid RGB color via RGB channels.
 | Smart Control Hub model 84074 (rev 11/24) — color-changing pond/fountain lights | ✅ Working |
 | WiFi Smart Pump Receiver — power and speed 1–10 | 🧪 Initial support |
 
+### Offline pumps
+
+The pump's entity becomes unavailable when the receiver loses power or Wi-Fi.
+The backend can take a few minutes to notice. Home Assistant does not send
+commands to an unavailable entity, so automations should set the pump again
+when it comes back.
+
 ### HomeKit
 
 The pump is represented as a Home Assistant `fan`, with power and percentage
@@ -104,6 +117,15 @@ HomeKit Bridge. Apple Home then presents a power control and speed slider.
 
 If you've tested another Aquascape Smart Control product, please open an issue
 or PR.
+
+## Development
+
+The tests use a fake local backend, never a real device or token:
+
+```
+pip install -r requirements_test.txt
+pytest
+```
 
 ## Acknowledgements
 

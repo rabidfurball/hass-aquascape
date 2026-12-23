@@ -9,15 +9,25 @@
           "token": "Auth token",
           "base_url": "Server URL (advanced)"
         }
+      },
+      "reauth_confirm": {
+        "title": "Enter a new Aquascape token",
+        "description": "Aquascape rejected the saved token for {name}. Find the current one in the Aquascape web dashboard at smartcontrol.aquascapeinc.com → Device → Device Info.",
+        "data": {
+          "token": "Auth token"
+        }
       }
     },
     "error": {
       "invalid_auth": "Invalid auth token.",
       "cannot_connect": "Cannot reach the Aquascape backend.",
-      "unsupported_device": "The token is valid, but the device type is not supported."
+      "unsupported_device": "The token is valid, but the device type is not supported.",
+      "insecure_url": "The server URL must start with https://, because the token is sent with every request.",
+      "wrong_device_type": "That token belongs to a different type of Aquascape device."
     },
     "abort": {
-      "already_configured": "This token is already configured."
+      "already_configured": "This token is already configured.",
+      "reauth_successful": "The token was updated."
     }
   },
   "options": {

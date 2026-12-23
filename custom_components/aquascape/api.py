@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
 import logging
 from typing import Any
 from urllib.parse import quote
 
-from aiohttp import ClientError, ClientSession
+from aiohttp import ClientError, ClientSession, ClientTimeout
 
 from .const import DEFAULT_BASE_URL, V3_DELIM
 
 _LOGGER = logging.getLogger(__name__)
+
+REQUEST_TIMEOUT = ClientTimeout(total=10)
 
 
 class AquascapeAPIError(Exception):
@@ -20,6 +22,10 @@ class AquascapeAPIError(Exception):
 
 class AquascapeAuthError(AquascapeAPIError):
     """Raised when the auth token is rejected."""
+
+
+class AquascapeTimeoutError(AquascapeAPIError):
+    """Raised when the backend is too slow; a write may still have applied."""
 
 
 class AquascapeClient:
@@ -40,63 +46,65 @@ class AquascapeClient:
         self._base_url = base_url.rstrip("/")
 
     async def is_connected(self) -> bool:
-        """Return True if the device's hardware-side WebSocket is online.
-
-        Used both for config-flow validation and as a liveness probe.
-        """
-        url = f"{self._base_url}/external/api/isHardwareConnected?token={self._token}"
-        try:
-            async with self._session.get(url, timeout=10) as resp:
-                if resp.status == 401 or resp.status == 403:
-                    raise AquascapeAuthError(f"Token rejected ({resp.status})")
-                if resp.status == 404 or resp.status >= 500:
-                    raise AquascapeAPIError(f"Backend error: HTTP {resp.status}")
-                text = (await resp.text()).strip().lower()
-                return text == "true"
-        except ClientError as err:
-            raise AquascapeAPIError(f"Network error: {err}") from err
+        """Return True if the device itself is online with the backend."""
+        text = (await self._get("isHardwareConnected")).strip().lower()
+        if text not in ("true", "false"):
+            raise AquascapeAPIError("Unexpected connection status from the backend")
+        return text == "true"
 
     async def get_all(self) -> dict[str, Any]:
         """Fetch every populated virtual pin in a single request."""
-        url = f"{self._base_url}/external/api/getAll?token={self._token}"
         try:
-            async with self._session.get(url, timeout=10) as resp:
-                if resp.status == 401 or resp.status == 403:
-                    raise AquascapeAuthError(f"Token rejected ({resp.status})")
-                if resp.status >= 400:
-                    raise AquascapeAPIError(f"HTTP {resp.status}")
-                return await resp.json(content_type=None)
-        except ClientError as err:
-            raise AquascapeAPIError(f"Network error: {err}") from err
+            data = json.loads(await self._get("getAll"))
+        except ValueError:
+            raise AquascapeAPIError("Backend returned invalid JSON") from None
+        if not isinstance(data, dict):
+            raise AquascapeAPIError("Backend returned an unexpected response")
+        return data
 
     async def write_pin(self, pin: str, value: str | int) -> None:
         """Write a single virtual pin.
 
+        Send one pin per request: the backend accepts several on this endpoint,
+        but was seen to apply only the first and silently drop the rest.
+
         For V3 (color/animation), pre-build the value with `\\x00` separators
         and pass it as a string — this method handles URL-encoding.
         """
-        await self.write_pins({pin: value})
+        await self._get(
+            "update", f"&{quote(str(pin), safe='')}={quote(str(value), safe='')}"
+        )
 
-    async def write_pins(self, values: Mapping[str, str | int]) -> None:
-        """Write one or more virtual pins in a single request."""
-        assignments = "&".join(
-            f"{quote(str(pin), safe='')}={quote(str(value), safe='')}"
-            for pin, value in values.items()
-        )
-        url = (
-            f"{self._base_url}/external/api/update"
-            f"?token={quote(self._token, safe='')}&{assignments}"
-        )
+    async def _get(self, endpoint: str, extra_query: str = "") -> str:
+        """Call an endpoint and return the body.
+
+        The token travels in the URL, which aiohttp includes in some error
+        messages, sometimes re-encoded. So only the kind of error is reported,
+        and the original exception is not chained, as its traceback is logged.
+        """
+        token = quote(self._token, safe="")
+        url = f"{self._base_url}/external/api/{endpoint}?token={token}{extra_query}"
         try:
-            async with self._session.get(url, timeout=10) as resp:
-                if resp.status == 401 or resp.status == 403:
-                    raise AquascapeAuthError(f"Token rejected ({resp.status})")
-                if resp.status >= 400:
-                    raise AquascapeAPIError(
-                        f"Write failed for {', '.join(values)}: HTTP {resp.status}"
-                    )
-        except ClientError as err:
-            raise AquascapeAPIError(f"Network error: {err}") from err
+            # A redirect could pass the token on, or make a write look successful.
+            async with self._session.get(
+                url, timeout=REQUEST_TIMEOUT, allow_redirects=False
+            ) as resp:
+                status = resp.status
+                text = await resp.text()
+        except TimeoutError:
+            raise AquascapeTimeoutError(
+                "The Aquascape backend did not respond in time"
+            ) from None
+        except (ClientError, UnicodeDecodeError) as err:
+            raise AquascapeAPIError(f"Network error: {type(err).__name__}") from None
+
+        # Blynk servers report an unknown token as a 400 rather than a 401. A 403
+        # is not treated as one, since a firewall or rate limiter can send it.
+        if status == 401 or (status == 400 and "invalid token" in text.lower()):
+            raise AquascapeAuthError(f"Token rejected (HTTP {status})")
+        if status >= 300:
+            raise AquascapeAPIError(f"Backend error: HTTP {status}")
+        return text
 
 
 def build_solid_v3(r: int, g: int, b: int) -> str:
